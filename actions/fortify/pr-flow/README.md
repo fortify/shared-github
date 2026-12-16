@@ -34,6 +34,9 @@ release branches back into development.
 
 ## Set up the caller
 
+Add the workflow below, then [enable the repository](#enable-a-repository)
+for the shared App.
+
 ### Develop and release from `main`
 
 If `main` is the repository's default branch, omit branch inputs. The same
@@ -106,19 +109,37 @@ release branches do not overlap, and that open release-please PRs target a
 configured branch. Layout warnings do not silently change your configuration.
 The branch inputs are shared by both jobs; no metadata file is needed.
 
-## GitHub App and branch rules
+## Enable a repository
 
-Use a GitHub App installation token for merges so the resulting push can
-trigger downstream workflows. Configure the `PR_FLOW_APP_CLIENT_ID` variable
-and `PR_FLOW_APP_PRIVATE_KEY` secret. Install the App only on selected
-repositories and scope the secret to the same repositories. Grant **Contents**,
-**Pull requests**, and **Issues** read/write; **Actions** read; and default
-**Metadata** read. The reusable workflow requests only these permissions.
-Neither **Actions** write nor **Workflows** write is needed for this merge
-workflow: the [live pilot](https://github.com/fortify/pr-flow-test/pull/3)
-merged a PR changing a workflow file and triggered that workflow without
-Workflows write. This does not cover direct pushes of workflow changes by
-separate release automation.
+Merges use an installation token of the existing
+[`fortify-pr-bot`](https://github.com/apps/fortify-pr-bot) App, so the merge
+push triggers downstream workflows. The App, the `PR_FLOW_APP_CLIENT_ID` org
+variable, and the `PR_FLOW_APP_PRIVATE_KEY` org secret are all limited to
+selected repositories. An org owner adds the new repository to all three:
+
+1. [App installation](https://github.com/organizations/fortify/settings/installations/193638888):
+   under **Repository access**, add the repository.
+2. [Actions variables](https://github.com/organizations/fortify/settings/variables/actions):
+   edit `PR_FLOW_APP_CLIENT_ID` and add the repository to its access list.
+3. [Actions secrets](https://github.com/organizations/fortify/settings/secrets/actions):
+   edit `PR_FLOW_APP_PRIVATE_KEY` and add the repository to its access list.
+
+Or with `gh`, as an org owner:
+
+```sh
+REPO=fortify-ssc-parser-util
+REPO_ID=$(gh api repos/fortify/$REPO --jq .id)
+gh api -X PUT user/installations/193638888/repositories/$REPO_ID
+gh api -X PUT orgs/fortify/actions/variables/PR_FLOW_APP_CLIENT_ID/repositories/$REPO_ID
+gh api -X PUT orgs/fortify/actions/secrets/PR_FLOW_APP_PRIVATE_KEY/repositories/$REPO_ID
+```
+
+Without the installation, `/merge` fails to create a token; without the
+variable or secret, the merge job fails with an empty client ID or key. The
+changelog check needs none of these. To create the App again or audit its
+setup, see [GitHubApp.md](GitHubApp.md).
+
+## Branch rules and repository settings
 
 - Enable squash merges. Keep merge commits enabled if you want to bring
   development commits into other branches with `/merge`. If you require linear
