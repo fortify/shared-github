@@ -18,7 +18,7 @@ inputs:
     default: 'false'
   required-workflows:
     description: Comma- or newline-separated workflow filenames required on the PR head for merge-pr.
-    default: pr-changelog-check.yml
+    default: pr-flow.yml
   ignored-workflows:
     description: Regex matching workflow filenames to ignore, unless explicitly required.
   timeout-seconds:

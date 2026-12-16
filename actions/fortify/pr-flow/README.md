@@ -152,7 +152,7 @@ branch inputs if the repository uses separate development and release branches.
 | `operation` | When and how to use it |
 |---|---|
 | `check-pr` | PR check used by the reusable workflow. Previews ordinary merges, scans for overrides for release-please PRs, and reports override changes on merged PR edits if GitHub emits the event. |
-| `merge-pr` | Trusted default-branch merge job used by the reusable workflow. If calling it directly, supply an App `github-token` and set `required-workflows` to your actual PR workflow filenames (the composite default is `pr-changelog-check.yml`). |
+| `merge-pr` | Trusted default-branch merge job used by the reusable workflow. If calling it directly, supply an App `github-token` and set `required-workflows` if your PR workflow isn't named `pr-flow.yml`. |
 | `check-config` | Run on `workflow_dispatch` when onboarding or renaming branches. Pass the proposed `dev-branches` and `release-branches` to validate the layout without changing the repo. |
 | `pr-message` | Preview a specific PR's exact commit message and merge method without merging or scanning for overrides. Pass `pr` in a manual workflow. |
 | `check-commits` | Add a `push` check for development branches if admins also merge manually and you want to detect bad commit messages after the fact. Pass `range` to audit a specific commit range manually. |

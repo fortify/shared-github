@@ -32,6 +32,8 @@ on:
         description: App private key, needed only in the merge job.
         required: false
 
+# `$/actions/...` refers to this repository at the commit callers pin this workflow to,
+# so the actions it uses always match the reviewed workflow revision.
 jobs:
   check:
     name: Changelog check
