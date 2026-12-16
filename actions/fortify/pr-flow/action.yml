@@ -1,0 +1,63 @@
+name: 'Fortify PR flow'
+description: Validate changelog entries, check merged commits, or merge a reviewed PR.
+inputs:
+  operation:
+    description: 'One of: check-config, check-pr, pr-message, merge-pr, check-commits, scan-overrides, feature-changelog'
+    required: true
+  github-token:
+    description: GitHub token. Use an installation token for merge-pr; defaults to the job token for checks.
+    default: ${{ github.token }}
+  dev-branches:
+    description: Comma- or newline-separated dev branch names or patterns. Defaults to the repository default branch.
+  release-branches:
+    description: Comma- or newline-separated release branch names or patterns, paired with dev-branches. Omit for single-branch mode.
+  pr:
+    description: Pull request number. Defaults to the PR number in the event.
+  force:
+    description: Admins only. Override failed review or workflow requirements.
+    default: 'false'
+  required-workflows:
+    description: Comma- or newline-separated workflow filenames required on the PR head for merge-pr.
+    default: pr-flow.yml
+  ignored-workflows:
+    description: Regex matching workflow filenames to ignore, unless explicitly required.
+  timeout-seconds:
+    description: Seconds to wait for PR workflows.
+    default: '1800'
+  range:
+    description: Git revision range for check-commits. Defaults to the pushed range.
+  ref:
+    description: Ref or commit to scan for overrides. Defaults to the triggering commit.
+    default: ${{ github.sha }}
+  tag-pattern:
+    description: Glob matching production release tags for scan-overrides.
+    default: 'v[0-9]*.[0-9]*.[0-9]*'
+  head:
+    description: Feature branch for feature-changelog.
+  base:
+    description: Development branch to compare with for feature-changelog.
+outputs:
+  merge-sha:
+    description: Merge commit SHA, if the action merged a PR.
+    value: ${{ steps.flow.outputs.merge-sha }}
+runs:
+  using: composite
+  steps:
+    - id: flow
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        FLOW_OPERATION: ${{ inputs.operation }}
+        FLOW_DEV_BRANCHES: ${{ inputs.dev-branches }}
+        FLOW_RELEASE_BRANCHES: ${{ inputs.release-branches }}
+        FLOW_PR: ${{ inputs.pr }}
+        FLOW_FORCE: ${{ inputs.force }}
+        FLOW_REQUIRE_WORKFLOWS: ${{ inputs.required-workflows }}
+        FLOW_IGNORE_WORKFLOWS: ${{ inputs.ignored-workflows }}
+        FLOW_TIMEOUT: ${{ inputs.timeout-seconds }}
+        FLOW_RANGE: ${{ inputs.range }}
+        FLOW_REF: ${{ inputs.ref }}
+        FLOW_TAG_PATTERN: ${{ inputs.tag-pattern }}
+        FLOW_HEAD: ${{ inputs.head }}
+        FLOW_BASE: ${{ inputs.base }}
+      run: python3 "$GITHUB_ACTION_PATH/flow.py" "$FLOW_OPERATION"

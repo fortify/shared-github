@@ -1,0 +1,98 @@
+name: 'Reusable: PR flow'
+
+on:
+  workflow_call:
+    inputs:
+      dev-branches:
+        description: Development branch names or patterns. Defaults to the repository default branch.
+        type: string
+      release-branches:
+        description: Release branch names or patterns, paired with dev-branches.
+        type: string
+      pr:
+        description: PR number for workflow_dispatch.
+        type: string
+      required-workflows:
+        description: Workflow filenames that must pass on the PR head, including the caller workflow.
+        type: string
+        default: pr-flow.yml
+      ignored-workflows:
+        description: Regex matching workflow filenames to ignore, unless explicitly required.
+        type: string
+      timeout-seconds:
+        description: Seconds to wait for PR workflows.
+        type: string
+        default: '1800'
+      tag-pattern:
+        description: Glob matching production release tags for the release-please override check.
+        type: string
+        default: 'v[0-9]*.[0-9]*.[0-9]*'
+    secrets:
+      PR_FLOW_APP_PRIVATE_KEY:
+        description: App private key, needed only in the merge job.
+        required: false
+
+# `$/actions/...` refers to this repository at the commit callers pin this workflow to,
+# so the actions it uses always match the reviewed workflow revision.
+jobs:
+  check:
+    name: Changelog check
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: $/actions/fortify/pr-flow
+        with:
+          operation: check-pr
+          dev-branches: ${{ inputs.dev-branches }}
+          release-branches: ${{ inputs.release-branches }}
+          tag-pattern: ${{ inputs.tag-pattern }}
+
+  commits:
+    name: Commit check
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: $/actions/fortify/pr-flow
+        with:
+          operation: check-commits
+          dev-branches: ${{ inputs.dev-branches }}
+          release-branches: ${{ inputs.release-branches }}
+
+  merge:
+    name: Merge PR
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'issue_comment' && github.event.action == 'created' &&
+        github.event.issue.pull_request && startsWith(github.event.comment.body, '/merge')))
+    permissions: {}
+    concurrency:
+      group: pr-merge-${{ inputs.pr || github.event.issue.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - id: app
+        uses: $/actions/3rdparty/actions/create-github-app-token/v3
+        with:
+          client-id: ${{ vars.PR_FLOW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PR_FLOW_APP_PRIVATE_KEY }}
+          permission-actions: read
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+      - uses: $/actions/fortify/pr-flow
+        with:
+          operation: merge-pr
+          pr: ${{ inputs.pr }}
+          github-token: ${{ steps.app.outputs.token }}
+          dev-branches: ${{ inputs.dev-branches }}
+          release-branches: ${{ inputs.release-branches }}
+          required-workflows: ${{ inputs.required-workflows }}
+          ignored-workflows: ${{ inputs.ignored-workflows }}
+          timeout-seconds: ${{ inputs.timeout-seconds }}

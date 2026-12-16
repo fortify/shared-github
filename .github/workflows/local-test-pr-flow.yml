@@ -1,0 +1,21 @@
+name: 'Local: Test PR flow'
+
+on:
+  pull_request:
+    paths:
+      - 'actions/fortify/pr-flow/**'
+      - '.github/workflows/local-test-pr-flow.yml'
+      - '.github/workflows/reusable-pr-flow.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: $/actions/3rdparty/actions/checkout/v6
+        with:
+          persist-credentials: false
+      - run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s actions/fortify/pr-flow/tests
