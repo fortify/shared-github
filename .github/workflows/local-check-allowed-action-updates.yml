@@ -1,0 +1,83 @@
+name: 'Local: Check allowed action updates'
+
+# Notifies about newer releases of allow-listed 3rd-party actions. Renovate (same configuration
+# style as fortify/github-action, with a 7-day minimum release age) opens draft, do-not-merge PRs
+# that update the generated wrapper pins under actions/3rdparty/**. These PRs are notifications
+# only: the organization allow-list stays leading for wrapper generation. The second job comments
+# on each Renovate PR with the full allow-list to apply in the organization settings; afterwards,
+# local-generate-composites.yml opens the actual wrapper update PR.
+
+on:
+  schedule:
+    - cron: '35 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: allowed-action-updates
+  cancel-in-progress: false
+
+jobs:
+  renovate:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: $/actions/3rdparty/actions/checkout/v6
+
+      - name: Setup Node.js
+        uses: $/actions/3rdparty/actions/setup-node/v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      # Older major wrappers (e.g. v4 next to v5) must not report major updates, as the newest
+      # wrapper already does; these rules are derived from the wrapper directories on main.
+      - name: Generate Renovate rules for older major wrappers
+        id: rules
+        run: echo "config=$(node ./scripts/allowed-actions-update.js --renovate-config)" >> "$GITHUB_OUTPUT"
+
+      - name: Check allowed action pins with Renovate
+        run: npx --yes --package=renovate@44.149.3 renovate
+        env:
+          RENOVATE_CONFIG: ${{ steps.rules.outputs.config }}
+          RENOVATE_PLATFORM: github
+          RENOVATE_TOKEN: ${{ github.token }}
+          RENOVATE_REPOSITORIES: ${{ github.repository }}
+          RENOVATE_USERNAME: github-actions[bot]
+          RENOVATE_GIT_AUTHOR: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          RENOVATE_ONBOARDING: 'false'
+          RENOVATE_REQUIRE_CONFIG: required
+          RENOVATE_AUTODISCOVER: 'false'
+          RENOVATE_ALLOWED_COMMANDS: '[]'
+
+  # Uses the read-only allow-list GitHub App only to read the current allow-list; comments are
+  # posted with GITHUB_TOKEN. Runs scripts from the default branch only, never PR branch code.
+  comment-allow-list:
+    needs: renovate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: $/actions/3rdparty/actions/checkout/v6
+
+      - name: Setup Node.js
+        uses: $/actions/3rdparty/actions/setup-node/v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Comment proposed allow-list on Renovate PRs
+        env:
+          ORG: ${{ github.repository_owner }}
+          GH_TOKEN: ${{ github.token }}
+          GH_APP_ID: ${{ secrets.GH_APP_ID }}
+          GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+        run: node ./scripts/allowed-actions-update.js
