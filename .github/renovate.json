@@ -1,0 +1,29 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "enabledManagers": ["github-actions"],
+  "github-actions": {
+    "managerFilePatterns": ["/^actions/3rdparty/.+/action\\.ya?ml$/"]
+  },
+  "includePaths": ["actions/3rdparty/**"],
+  "dependencyDashboard": false,
+  "automerge": false,
+  "draftPR": true,
+  "prBodyNotes": [
+    "**Do not merge.** Wrapper actions are generated from the organization's allowed actions list; this PR only signals that newer action releases are available. The *Local: Check allowed action updates* workflow comments on this PR with the full allowed actions list to apply in the organization settings. After the settings are updated, the generator workflow opens the actual wrapper update PR, and Renovate closes this PR automatically once main contains the updated pins."
+  ],
+  "packageRules": [
+    {
+      "matchManagers": ["github-actions"],
+      "pinDigests": true,
+      "minimumReleaseAge": "7 days",
+      "minimumReleaseAgeBehaviour": "timestamp-required",
+      "internalChecksFilter": "strict",
+      "groupName": "allowed action pins"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["digest"],
+      "enabled": false
+    }
+  ]
+}

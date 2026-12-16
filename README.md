@@ -14,6 +14,8 @@ actions/fortify/<name>/action.yml                     # hand-written, org-owned 
 .github/workflows/reusable-*.yml                      # reusable workflows (workflow_call only)
 .github/workflows/local-*.yml                         # workflows that run for this repo only
 scripts/generate.js                                   # wrapper generator
+scripts/allowed-actions-update.js                     # allow-list proposals on Renovate PRs
+scripts/lib/github-app.js                             # GitHub App installation token helper
 ```
 
 - **`actions/3rdparty/`** — composite wrapper actions, one per allow-listed
@@ -45,6 +47,38 @@ scripts/generate.js                                   # wrapper generator
    that directory, the job fails instead of opening a PR.
 4. A CODEOWNERS-designated reviewer reviews and merges the PR into `main`,
    which is protected (PR required, required approvals, no direct pushes).
+
+### Notification of newer allowed action releases
+
+The org allow-list stays the only source for generated wrappers, but newer
+upstream releases are detected automatically:
+
+- The generator writes the exact release tag as a comment on each wrapper's
+  `uses:` line (for example `actions/checkout@<sha> # v6.1.0`). Pins that only
+  match a moving tag (such as `v5`) produce a generator warning and are not
+  checked.
+- **Local: Check allowed action updates**
+  (`local-check-allowed-action-updates.yml`) runs Renovate daily against
+  `actions/3rdparty/**` using `.github/renovate.json`. Like
+  `fortify/github-action`, only releases at least 7 days old with a known
+  release timestamp are proposed; updates are grouped into one PR for
+  minor/patch updates and one for major updates, and digest-only updates are
+  disabled. Major updates are disabled for any wrapper that has a newer major
+  wrapper next to it (for example `release-please-action/v4` next to `v5`),
+  as the newest wrapper already reports new majors; these rules are derived
+  from the wrapper directories at runtime, so no manual configuration is
+  needed when multiple major versions are allowed.
+- Renovate PRs are **draft notifications; do not merge them**. After Renovate
+  runs, the workflow comments on each Renovate PR with the full proposed
+  allow-list (copy/pasteable list and an equivalent `gh api` command).
+  Minor/patch updates replace the existing pin; major updates add a pin so a
+  new `v<major>` wrapper is generated next to the existing one.
+  The comment also lists actions with multiple allow-list entries, showing
+  which wrapper uses each entry, so an admin can decide to remove older major
+  versions or superseded pins that no wrapper uses.
+- An org admin applies the allow-list, then runs (or waits for) the generator
+  workflow and merges its PR. Once `main` contains the new pins, Renovate
+  closes its notification PR automatically.
 
 Consumer repositories use pinned SHAs. Their bump workflow checks the latest
 `shared-github/main` commit on every push, daily, manually, or through the
@@ -179,6 +213,9 @@ See `outputs.json` in this repository for real entries.
   `actions/3rdparty/**` before pushing anything, so a compromised
   `generate.js` (or a compromised npm dependency of it) cannot touch
   `.github/workflows/**`, `actions/fortify/**`, or `scripts/**`.
+- The allow-list update check uses the same App only to read the allow-list.
+  Renovate and PR comments use the workflow's `GITHUB_TOKEN`; the comment
+  script runs from the default branch and never executes PR branch code.
 - Consumer pin checks are read-only and do not hold credentials capable of
   modifying workflow files. A future fully automatic PR design would require
   a narrowly installed GitHub App with workflow-file write permission; that is

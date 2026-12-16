@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const yaml = require('js-yaml');
+const { obtainAppInstallationToken } = require('./lib/github-app');
 
 const ORG = process.env.ORG;
 // Where generated wrapper actions are written, relative to the repo root; set by the calling workflow.
@@ -18,24 +19,6 @@ if (!ORG) {
 if (!GH_APP_ID || !GH_APP_PRIVATE_KEY) {
   console.error('GH_APP_ID and GH_APP_PRIVATE_KEY repository secrets are required (GitHub App auth only)');
   process.exit(1);
-}
-
-function base64UrlEncode(buf) {
-  return buf.toString('base64').replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
-}
-
-function createJwt(appId, privateKey) {
-  const header = { alg: 'RS256', typ: 'JWT' };
-  const iat = Math.floor(Date.now() / 1000);
-  const exp = iat + (9 * 60); // 9 minutes
-  const payload = { iat, exp, iss: appId };
-  const signingInput = `${base64UrlEncode(Buffer.from(JSON.stringify(header)))}.${base64UrlEncode(Buffer.from(JSON.stringify(payload)))}`;
-  const crypto = require('crypto');
-  const sign = crypto.createSign('RSA-SHA256');
-  sign.update(signingInput);
-  const signature = sign.sign(privateKey, 'base64');
-  const signatureUrl = signature.replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
-  return `${signingInput}.${signatureUrl}`;
 }
 
 function getHeaders() {
@@ -56,35 +39,6 @@ const api = (url, opts={}) => fetch(url, { headers: getHeaders(), ...opts }).the
   }
   return res.json();
 });
-
-async function obtainAppInstallationToken(org) {
-  if (!GH_APP_ID || !GH_APP_PRIVATE_KEY) return null;
-  try {
-    const jwt = createJwt(GH_APP_ID, GH_APP_PRIVATE_KEY);
-    // find installation for org
-    const installUrl = `https://api.github.com/orgs/${org}/installation`;
-    const res = await fetch(installUrl, { headers: { Authorization: `Bearer ${jwt}`, Accept: 'application/vnd.github+json' } });
-    if (!res.ok) {
-      const txt = await res.text();
-      console.warn(`Could not find installation for org ${org}: ${res.status} ${txt}`);
-      return null;
-    }
-    const inst = await res.json();
-    const iid = inst.id;
-    const tokenUrl = `https://api.github.com/app/installations/${iid}/access_tokens`;
-    const tokenRes = await fetch(tokenUrl, { method: 'POST', headers: { Authorization: `Bearer ${jwt}`, Accept: 'application/vnd.github+json' } });
-    if (!tokenRes.ok) {
-      const txt = await tokenRes.text();
-      console.warn(`Could not create installation token: ${tokenRes.status} ${txt}`);
-      return null;
-    }
-    const tok = await tokenRes.json();
-    return tok.token;
-  } catch (err) {
-    console.warn('Error obtaining app installation token', err.message || err);
-    return null;
-  }
-}
 
 async function fetchAllowedActions(org) {
   const url = `https://api.github.com/orgs/${org}/actions/permissions/selected-actions`;
@@ -166,6 +120,19 @@ function semverCompare(a,b){
   for(let i=0;i<3;i++){if(pa[i]>pb[i])return 1;if(pa[i]<pb[i])return-1}return 0;
 }
 
+// Several tags (e.g. v6, v6.0, v6.0.1) usually point to the same commit; prefer the most specific
+// one, as Renovate needs an exact release version in the `uses:` comment to look up updates.
+function findTagForSha(tags, sha) {
+  if (!sha) return undefined;
+  const matching = tags.filter(t => t.commit && t.commit.sha && t.commit.sha.startsWith(sha)).map(t => t.name);
+  const specificity = name => (name.replace(/^v/, '').match(/^\d+(?:\.\d+)*/) || [''])[0].split('.').length;
+  return matching.sort((a, b) => specificity(b) - specificity(a))[0];
+}
+
+function isExactVersionTag(tag) {
+  return /^v?\d+\.\d+(?:\.\d+)?$/.test(tag || '');
+}
+
 function extractMajorFromTag(tag) {
   // tag like v1.2.3 or 1.2.3
   const m = tag.match(/v?(\d+)(?:[.-]|$)/);
@@ -207,7 +174,7 @@ async function main(){
   }
   // Prefer GitHub App authentication when configured
   // Obtain installation token via GitHub App; this script requires the App to be installed on the org
-  const tok = await obtainAppInstallationToken(ORG);
+  const tok = await obtainAppInstallationToken(ORG, GH_APP_ID, GH_APP_PRIVATE_KEY);
   if (!tok) {
     console.error('Failed to obtain installation token for the GitHub App; ensure the App is installed on the organization and secrets are set');
     process.exit(1);
@@ -242,12 +209,12 @@ async function main(){
         warnings.push(`Ref ${it.raw} is not a SHA; resolved to ${sha || '<unresolved>'}`);
         it.resolvedSha = sha;
         // try to find a tag name for this sha
-        const foundTag = tags.find(t => t.commit && t.commit.sha && sha && t.commit.sha.startsWith(sha));
-        if (foundTag) it.resolvedTag = foundTag.name;
+        const foundTag = findTagForSha(tags, sha);
+        if (foundTag) it.resolvedTag = foundTag;
       } else {
         it.resolvedSha = it.ref;
-        const foundTag = tags.find(t => t.commit && t.commit.sha && it.resolvedSha && t.commit.sha.startsWith(it.resolvedSha));
-        if (foundTag) it.resolvedTag = foundTag.name;
+        const foundTag = findTagForSha(tags, it.resolvedSha);
+        if (foundTag) it.resolvedTag = foundTag;
       }
       // derive major
       if (it.resolvedTag) {
@@ -401,8 +368,17 @@ async function main(){
       // Use the original allowed ref in the composite. If the allowed entry used a branch/tag (not a SHA),
       // keep that ref so the composite doesn't reference a SHA that isn't yet allowed by org settings.
       const usesRef = `${owner}/${repo}@${chosen.ref}`;
+      // js-yaml cannot emit comments, so the uses line is written via a placeholder. The
+      // `# <version>` comment allows Renovate to detect newer releases of SHA-pinned actions.
+      const usesPlaceholder = '__UPSTREAM_USES__';
+      let usesLine = usesRef;
+      if (isExactVersionTag(chosen.resolvedTag)) {
+        usesLine += ` # ${chosen.resolvedTag}`;
+      } else {
+        warnings.push(`No exact release tag found for ${usesRef}; Renovate cannot check it for updates`);
+      }
       const steps = [];
-      const step = { id: stepId, uses: usesRef };
+      const step = { id: stepId, uses: usesPlaceholder };
       if (Object.keys(actionYamlOut.inputs).length) {
         step.with = {};
         for (const k of Object.keys(actionYamlOut.inputs)){
@@ -419,7 +395,7 @@ async function main(){
       };
 
       const outPath = path.join(actionDir,'action.yml');
-      fs.writeFileSync(outPath, yaml.dump(finalYaml), 'utf8');
+      fs.writeFileSync(outPath, yaml.dump(finalYaml).replace(`uses: ${usesPlaceholder}`, `uses: ${usesLine}`), 'utf8');
       console.log('Wrote', outPath);
     }
   }
