@@ -73,6 +73,9 @@ jobs:
     uses: fortify/shared-github/.github/workflows/reusable-<name>.yml@<sha>
 ```
 
+See [Fortify PR flow](actions/fortify/pr-flow/README.md) for shared changelog
+checks and reviewed PR merges, including single-branch and dev/release layouts.
+
 Currently available reusable workflows: `reusable-check-duplicate-run.yml`
 (skip a push-triggered run when an open PR already covers the same branch),
 `reusable-fortify-analysis.yml` (Fortify on Demand SAST/SCA scan), and
