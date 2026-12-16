@@ -111,33 +111,34 @@ The branch inputs are shared by both jobs; no metadata file is needed.
 
 ## Enable a repository
 
-Merges use an installation token of the existing
-[`fortify-pr-bot`](https://github.com/apps/fortify-pr-bot) App, so the merge
-push triggers downstream workflows. The App, the `PR_FLOW_APP_CLIENT_ID` org
-variable, and the `PR_FLOW_APP_PRIVATE_KEY` org secret are all limited to
-selected repositories. An org owner adds the new repository to all three:
+The [`fortify-pr-bot`](https://github.com/apps/fortify-pr-bot) App, the
+`PR_FLOW_APP_CLIENT_ID` org variable, and the `PR_FLOW_APP_PRIVATE_KEY` org
+secret already exist; nothing needs to be created. An org owner grants the new
+repository access to them:
 
-1. [App installation](https://github.com/organizations/fortify/settings/installations/193638888):
-   under **Repository access**, add the repository.
-2. [Actions variables](https://github.com/organizations/fortify/settings/variables/actions):
+1. [Actions variables](https://github.com/organizations/fortify/settings/variables/actions):
    edit `PR_FLOW_APP_CLIENT_ID` and add the repository to its access list.
-3. [Actions secrets](https://github.com/organizations/fortify/settings/secrets/actions):
+2. [Actions secrets](https://github.com/organizations/fortify/settings/secrets/actions):
    edit `PR_FLOW_APP_PRIVATE_KEY` and add the repository to its access list.
+3. [App installation](https://github.com/organizations/fortify/settings/installations/193638888):
+   under **Repository access**, add the repository. The installation is
+   deliberately limited to selected repositories: anyone holding the key can
+   mint tokens for every repository the App is installed on.
 
 Or with `gh`, as an org owner:
 
 ```sh
 REPO=fortify-ssc-parser-util
 REPO_ID=$(gh api repos/fortify/$REPO --jq .id)
-gh api -X PUT user/installations/193638888/repositories/$REPO_ID
 gh api -X PUT orgs/fortify/actions/variables/PR_FLOW_APP_CLIENT_ID/repositories/$REPO_ID
 gh api -X PUT orgs/fortify/actions/secrets/PR_FLOW_APP_PRIVATE_KEY/repositories/$REPO_ID
+gh api -X PUT user/installations/193638888/repositories/$REPO_ID
 ```
 
-Without the installation, `/merge` fails to create a token; without the
-variable or secret, the merge job fails with an empty client ID or key. The
-changelog check needs none of these. To create the App again or audit its
-setup, see [GitHubApp.md](GitHubApp.md).
+Without the variable or secret, the merge job fails with an empty client ID or
+key; without the installation, `/merge` fails to create a token. The changelog
+check needs none of these. To recreate the App or audit its setup, see
+[GitHubApp.md](GitHubApp.md).
 
 ## Branch rules and repository settings
 
