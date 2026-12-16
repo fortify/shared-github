@@ -214,6 +214,14 @@ class ReviewStatusTest(unittest.TestCase):
 
 
 class MergePrTest(unittest.TestCase):
+    def setUp(self):
+        context = mock.patch.dict(os.environ, {
+            "GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "issue_comment",
+            "GITHUB_REF": "refs/heads/main", "GITHUB_OUTPUT": "",
+        })
+        context.start()
+        self.addCleanup(context.stop)
+
     def args(self, **kwargs):
         defaults = dict(pr="42", force=False, command="/merge", actor="maintainer", require=["pr-check.yml"],
                         ignore=None, timeout=0, tag_pattern="v*")
@@ -221,7 +229,8 @@ class MergePrTest(unittest.TestCase):
         return mock.Mock(**defaults)
 
     def merge_pr(self, the_pr, cfg, review=("maintainer", []), latest=None, **kwargs):
-        with mock.patch.object(flow, "event", return_value={}), \
+        with mock.patch.dict(os.environ, {"GITHUB_REF": "refs/heads/" + cfg.default_branch}), \
+                mock.patch.object(flow, "event", return_value={}), \
                 mock.patch.object(flow, "require_permission"), \
                 mock.patch.object(flow, "load_config", return_value=cfg), \
                 mock.patch.object(flow, "get_pr", side_effect=[the_pr, latest or the_pr]), \
@@ -272,6 +281,13 @@ class MergePrTest(unittest.TestCase):
         with mock.patch.object(flow, "event", return_value=ev), \
                 mock.patch.object(flow, "require_permission") as perm, mock.patch("builtins.print"):
             flow.cmd_merge_pr(self.args(command=None))
+        perm.assert_not_called()
+
+    def test_merge_refuses_pull_request_event(self):
+        with mock.patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request"}), \
+                mock.patch.object(flow, "require_permission") as perm:
+            with self.assertRaisesRegex(flow.Refused, "trusted issue_comment or workflow_dispatch"):
+                flow.cmd_merge_pr(self.args())
         perm.assert_not_called()
 
 
