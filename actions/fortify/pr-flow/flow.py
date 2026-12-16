@@ -494,6 +494,39 @@ def pr_number(a):
     return str(number)
 
 
+def changelog_proposal(log):
+    entries, without = [], []
+    for record in filter(None, (r.strip() for r in log.split("\x1e"))):
+        short, message = record.split("\x00", 1)
+        found = changelog.commit_entries(message)
+        entries += [entry for entry in found if entry not in entries]
+        if not found:
+            without.append("%s %s" % (short, message.split("\n", 1)[0]))
+    return entries, without
+
+
+def show_changelog_proposal(title, log, empty_message):
+    entries, without = changelog_proposal(log)
+    proposed = "\n\n".join(entries) or empty_message
+    text = ("### %s\n````markdown\n```changelog\n%s\n```\n````" % (title, proposed))
+    if without:
+        text += ("\n\nCommits without conventional changelog entries; check whether they need one:\n%s"
+                 % code_block("\n".join(without)))
+    summary(text)
+
+
+def propose_pr_changelog(pr):
+    """Summarize changelog entries from a PR's first-parent commits for a missing-block hint."""
+    number = pr["number"]
+    ref = "refs/pr-flow/pull-%s/head" % number
+    git("fetch", "--quiet", "origin", "refs/pull/%s/head:%s" % (number, ref))
+    log = git("log", "--reverse", "--first-parent", "--no-merges", "--format=%h%x00%B%x1e",
+              "%s..%s" % (pr["base"]["sha"], ref))
+    show_changelog_proposal(
+        "Suggested changelog block for PR #%s" % number, log,
+        "_No conventional changelog entries found in the PR commits._")
+
+
 def cmd_pr_message(a):
     """Validate a PR and preview the commit message and merge method used by merge-pr."""
     cfg = load_config(a)
@@ -522,6 +555,13 @@ def cmd_check_pr(a):
             raise Refused(*errors)
         summary("Release PR: no changelog overrides found in %s" % rng)
         return
+    if cfg.is_dev(pr["base"]["ref"]):
+        _, block_errors = changelog.pr_entries(pr.get("body") or "", required=True)
+        if block_errors and not changelog.BLOCK_RE.findall(changelog.normalize(pr.get("body") or "")):
+            try:
+                propose_pr_changelog(pr)
+            except RuntimeError as e:
+                annotate("warning", "Could not propose a changelog block for PR #%s: %s" % (pr["number"], e))
     plan = merge_plan(pr, cfg)
     summary("### Merge preview\nMerge method: %s\n\nCommit message:\n%s" % (plan.description, code_block(plan.message)))
 
@@ -709,17 +749,8 @@ def cmd_feature_changelog(a):
         git("show-ref", "--verify", "refs/heads/" + branch)
     log = git("log", "--reverse", "--first-parent", "--no-merges", "--format=%h%x00%B%x1e",
               "refs/heads/%s..refs/heads/%s" % (base, a.head))
-    entries, without = [], []
-    for record in filter(None, (r.strip() for r in log.split("\x1e"))):
-        short, message = record.split("\x00", 1)
-        found = changelog.commit_entries(message)
-        entries += [e for e in found if e not in entries]
-        if not found:
-            without.append("%s %s" % (short, message.split("\n", 1)[0]))
-    summary("### Proposed changelog block for %s → %s\n````\n```changelog\n%s\n```\n````"
-            % (a.head, base, "\n".join(entries)))
-    if without:
-        summary("Commits without changelog entries; check whether these need entries:\n" + code_block("\n".join(without)))
+    show_changelog_proposal("Proposed changelog block for %s → %s" % (a.head, base), log,
+                            "_No conventional changelog entries found._")
 
 
 def main(argv):

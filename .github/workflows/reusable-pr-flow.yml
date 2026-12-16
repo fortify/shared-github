@@ -50,6 +50,20 @@ jobs:
           release-branches: ${{ inputs.release-branches }}
           tag-pattern: ${{ inputs.tag-pattern }}
 
+  commits:
+    name: Commit check
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: $/actions/fortify/pr-flow
+        with:
+          operation: check-commits
+          dev-branches: ${{ inputs.dev-branches }}
+          release-branches: ${{ inputs.release-branches }}
+
   merge:
     name: Merge PR
     if: >-

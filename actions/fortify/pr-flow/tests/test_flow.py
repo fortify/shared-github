@@ -159,6 +159,33 @@ class MergePlanTest(unittest.TestCase):
         self.assertEqual(("squash", "chore: Add things (#42)\n\nFeature notes"), (plan.method, plan.message))
 
 
+class ChangelogSuggestionTest(unittest.TestCase):
+    def test_check_pr_suggests_entries_when_development_block_is_missing(self):
+        pull = pr("main", body="Feature description")
+        log = "abc123\x00chore: PR title (#1)\n\nfix: Preserve output\n\x1e"
+        args = mock.Mock(pr=None, tag_pattern="v*")
+        with mock.patch.object(flow, "event", return_value={"pull_request": {"number": 42}}), \
+                mock.patch.object(flow, "get_pr", return_value=pull), \
+                mock.patch.object(flow, "load_config", return_value=single()), \
+                mock.patch.object(flow, "git", side_effect=[None, log]) as git, \
+                mock.patch.object(flow, "summary") as summary:
+            with self.assertRaisesRegex(flow.Refused, "exactly one ```changelog block"):
+                flow.cmd_check_pr(args)
+        git.assert_any_call("fetch", "--quiet", "origin", "refs/pull/42/head:refs/pr-flow/pull-42/head")
+        self.assertIn("fix: Preserve output", summary.call_args.args[0])
+
+    def test_changelog_suggestion_deduplicates_entries_and_lists_unparsed_commits(self):
+        log = ("abc123\x00chore: first (#1)\n\nfix: Preserve output\n\x1e"
+               "def456\x00chore: second (#2)\n\nfix: Preserve output\n\x1e"
+               "fed987\x00docs: old commit\n\x1e")
+        with mock.patch.object(flow, "git", side_effect=[None, log]), \
+                mock.patch.object(flow, "summary") as summary:
+            flow.propose_pr_changelog(pr("main"))
+        rendered = summary.call_args.args[0]
+        self.assertEqual(1, rendered.count("fix: Preserve output"))
+        self.assertIn("fed987 docs: old commit", rendered)
+
+
 class CommitErrorsTest(unittest.TestCase):
     def test_squashed_release_pr_detected_by_head_branch(self):
         log = {("rev-list", "--first-parent", "--reverse", "a..b"): "c1",
@@ -167,6 +194,18 @@ class CommitErrorsTest(unittest.TestCase):
         with mock.patch.object(flow, "git", side_effect=lambda *a: log[a]), \
                 mock.patch.object(flow, "gh_list", return_value=prs), mock.patch("builtins.print"):
             self.assertEqual([], flow.commit_errors("a..b"))
+
+
+class CheckCommitsCommandTest(unittest.TestCase):
+    def test_push_checks_only_the_pushed_range(self):
+        args = mock.Mock(range=None)
+        with mock.patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main", "GITHUB_SHA": "after"}), \
+                mock.patch.object(flow, "load_config", return_value=single()), \
+                mock.patch.object(flow, "event", return_value={"before": "before", "after": "after"}), \
+                mock.patch.object(flow, "commit_errors", return_value=["bad message"]) as check:
+            with self.assertRaisesRegex(flow.Refused, "bad message"):
+                flow.cmd_check_commits(args)
+        check.assert_called_once_with("before..after")
 
 
 class VerifyChecksTest(unittest.TestCase):

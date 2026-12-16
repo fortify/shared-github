@@ -2,8 +2,8 @@
 
 Comment `/merge` on a reviewed pull request to merge it once its checks pass.
 On PRs **targeting a configured development branch**, the changelog check
-requires a `changelog` block and previews the squash commit that will carry
-those entries into Git history for release-please. Repository admins can use
+requires a `changelog` block and previews the commit that will carry those
+entries into Git history for release-please. Repository admins can use
 `/merge force` to override review and workflow checks; it does not bypass the
 changelog requirement, merge conflicts, or GitHub branch rules.
 
@@ -18,7 +18,9 @@ ancestry.
 For regular PRs targeting a development branch, include exactly one nonempty
 block with one conventional commit entry per line. Use `ci:`, `chore:`, or
 similar for changes that should not appear in release notes. The rest of the
-description can be ordinary Markdown.
+description can be ordinary Markdown. If the block is missing, the check
+suggests entries extracted from the PR's first-parent commits; review and
+consolidate the suggestion rather than accepting it blindly.
 
 ````markdown
 ```changelog
@@ -41,7 +43,9 @@ for the shared App.
 
 If `main` is the repository's default branch, omit branch inputs. The same
 setup works if the shared development/release branch has a different name and
-is the repository default.
+is the repository default. Add a `push` branch filter for development branches
+to enable the optional commit check after pushes and manual merges. Adjust the
+example filter if the development branch has a different name.
 
 ```yaml
 # .github/workflows/pr-flow.yml
@@ -49,6 +53,8 @@ name: PR flow
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -70,12 +76,15 @@ jobs:
 ```
 
 The caller supplies the triggers; the reusable workflow runs separate,
-event-gated **Changelog check** and **Merge PR** jobs. GitHub displays the
-changelog job in the PR's Checks tab (with the caller job name as a prefix).
-Only the merge job uses the private key, and it runs from the default branch
-on `/merge` comments or manual dispatch. The workflow never checks out or
-executes PR code. A read-only check can run on fork PRs without App secrets,
-subject to the repository's fork workflow approval settings.
+event-gated **Changelog check**, **Commit check**, and **Merge PR** jobs.
+GitHub displays these as distinct checks (with the caller job name as a
+prefix). Changelog check runs on PR events; Commit check runs on filtered push
+events and validates commits on configured development branches, including
+manual merges that bypass `/merge`. The merge job alone uses the private key,
+and runs from the default branch on `/merge` comments or manual dispatch. The
+workflow never checks out or executes PR code. Read-only checks can run on
+fork PRs without App secrets, subject to the repository's fork workflow
+approval settings.
 
 `/merge` requires the requester to have write access, a current-head approving
 review or `<!-- pr-reviewed: <full head SHA> -->` comment from a collaborator
@@ -88,7 +97,14 @@ caller). Merge also checks other observed PR workflows unless excluded by
 
 ### Develop on `dev/v3.x`, release from `rel/v3.x`
 
-Use the same caller with the two branch inputs added to its `with:` block:
+Add the development branch to the caller's `push` filter:
+
+```yaml
+  push:
+    branches: [dev/v3.x]
+```
+
+Pass both branch patterns to the reusable workflow:
 
 ```yaml
     with:
@@ -164,8 +180,8 @@ check needs none of these. To recreate the App or audit its setup, see
 
 ## Optional operations for custom workflows
 
-The reusable workflow calls `check-pr` and `merge-pr`. Use the composite action
-directly when you need an independent check, a manual diagnostic, or a step in
+The reusable workflow calls `check-pr`, `check-commits`, and `merge-pr`. Use
+the composite action directly when you need a manual diagnostic or a step in
 your existing release workflow. Pin both the workflow and action to reviewed
 commit SHAs. The composite action requires `python3`, `gh`, and `git` and does
 not need a checkout: history operations use a bare clone. Supply the same
@@ -173,13 +189,12 @@ branch inputs if the repository uses separate development and release branches.
 
 | `operation` | When and how to use it |
 |---|---|
-| `check-pr` | PR check used by the reusable workflow. Previews ordinary merges, scans for overrides for release-please PRs, and reports override changes on merged PR edits if GitHub emits the event. |
+| `check-pr` | PR check used by the reusable workflow. Previews ordinary merges, suggests changelog entries when a development-target PR is missing its block, scans for overrides for release-please PRs, and reports override changes on merged PR edits if GitHub emits the event. |
 | `merge-pr` | Trusted default-branch merge job used by the reusable workflow. If calling it directly, supply an App `github-token` and set `required-workflows` if your PR workflow isn't named `pr-flow.yml`. |
 | `check-config` | Run on `workflow_dispatch` when onboarding or renaming branches. Pass the proposed `dev-branches` and `release-branches` to validate the layout without changing the repo. |
-| `pr-message` | Preview a specific PR's exact commit message and merge method without merging or scanning for overrides. Pass `pr` in a manual workflow. |
-| `check-commits` | Add a `push` check for development branches if admins also merge manually and you want to detect bad commit messages after the fact. Pass `range` to audit a specific commit range manually. |
+| `check-commits` | Used by the reusable workflow's optional `push` job. Add a push trigger filtered to development branches to check commit messages after manual merges; pass `range` to audit a specific commit range manually. |
 | `scan-overrides` | Before publishing a release, pass `ref` (the promotion or release candidate SHA) and, if needed, `tag-pattern`. Fails if merged PR descriptions contain release-please overrides in the history since the nearest reachable matching tag, or in all reachable history if none matches. |
-| `feature-changelog` | Before opening a feature-to-development PR, pass `head` (e.g. `feat/output`) and `base` (e.g. `dev/v3.x`) to draft its block from the feature commits, excluding incoming merge commits. Review and consolidate the proposal before pasting it into the PR. |
+| `feature-changelog` | Manually draft a block for an existing feature branch by passing `head` and `base`; the regular PR check now offers this proposal automatically when a development-target PR is missing its block. |
 
 For example, add this step to a release job in a split-branch repository:
 
