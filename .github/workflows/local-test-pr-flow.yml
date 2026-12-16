@@ -5,6 +5,7 @@ on:
     paths:
       - 'actions/fortify/pr-flow/**'
       - '.github/workflows/local-test-pr-flow.yml'
+      - '.github/workflows/reusable-pr-flow.yml'
   workflow_dispatch:
 
 permissions:

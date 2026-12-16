@@ -1,72 +1,51 @@
 # Fortify PR flow
 
-Use this composite action for changelog checks and reviewed PR merges. It does
-not promote branches, freeze merges during releases, publish releases, or sync
-release branches back into development branches.
+Comment `/merge` on a reviewed pull request to merge it once its checks pass.
+On PRs **targeting a configured development branch**, the changelog check
+requires a `changelog` block and previews the squash commit that will carry
+those entries into Git history for release-please. Repository admins can use
+`/merge force` to override review and workflow checks; it does not bypass the
+changelog requirement, merge conflicts, or GitHub branch rules.
 
-## Branch inputs
+The PR's **base** branch determines whether a block is required. Neither the
+source branch nor a `feat/` prefix affects that decision. PRs targeting a fix,
+feature, or other branch outside the configured development branches can omit
+the block. If present, its entries become the commit body; otherwise the PR
+description is used. These PRs normally squash-merge, but PRs bringing
+development commits into a non-development branch use a merge commit to retain
+ancestry.
 
-Omit both `dev-branches` and `release-branches` to develop and release from the
-repository's default branch. For separate branches, pass names (`develop`,
-`main`) or paired patterns (`dev/*`, `rel/*`). Use comma- or newline-separated
-lists for multiple pairs. A `*` matches across `/`; paired patterns can use one
-wildcard each. Use exact names if some historical branches should be excluded.
+For regular PRs targeting a development branch, include exactly one nonempty
+block with one conventional commit entry per line. Use `ci:`, `chore:`, or
+similar for changes that should not appear in release notes. The rest of the
+description can be ordinary Markdown.
 
-Run `operation: check-config` to verify the layout without changing the repo.
-It rejects patterns that match no branch, overlapping dev/release branches,
-and open release-please PRs targeting an unconfigured branch. It warns if a
-dev branch has no release counterpart or names suggest a separate branch
-layout. These hints do not change the configuration. Use the same branch
-inputs in every caller.
+````markdown
+```changelog
+fix: Preserve the original output format when filtering results
+docs: Clarify how to authenticate in CI
+```
+````
 
-## Operations
+`/merge` deliberately refuses release-please PRs and PRs targeting dedicated
+release branches. Keep the repository's existing release process: this
+workflow does not promote or freeze branches, publish releases, or sync
+release branches back into development.
 
-| Operation | Usage |
-|---|---|
-| `check-pr` | On `pull_request` opened, edited, synchronized, or reopened. Previews the merge for open PRs, scans for overrides for release-please PRs, and reports override changes on merged PR edits when GitHub emits the event. |
-| `pr-message` | Preview a PR's exact commit message and merge method without running an override scan. |
-| `merge-pr` | From a trusted default-branch workflow on `issue_comment` or `workflow_dispatch`. Requires write access, current-head approval or a `<!-- pr-reviewed: <full head SHA> -->` comment by a collaborator with write access, and passing PR workflows. `/merge force` is admin-only and reports any overridden review or workflow failures. |
-| `check-commits` | On development-branch `push`, check first-parent commits for valid messages. Supply `range` for a manual scan. |
-| `scan-overrides` | Scan the history ending at `ref` since the nearest reachable tag matching `tag-pattern` (or all reachable history if none). Use as a gate in the repository's release workflow. |
-| `feature-changelog` | Supply `head` and optionally `base` to propose a changelog block from feature branch commits, excluding incoming merge commits. Review the proposal before using it. |
+## Set up the caller
 
-Development PRs require one nonempty fenced `changelog` block with one
-conventional commit entry per line. Use `ci:`, `chore:`, or similar for changes
-that should not appear in release notes. The action squash-merges these PRs
-with the entries as the commit body. For feature PRs the block is optional;
-otherwise the PR description becomes the body. PRs bringing development
-commits into feature branches use a merge commit to retain ancestry.
-`/merge` refuses release-please PRs and direct PRs to dedicated release
-branches. Use the repository's own release process for those.
+### Develop and release from `main`
 
-## Consumer workflows
-
-Pin actions to reviewed commit SHAs. The action requires `python3`, `gh`, and
-`git` (available on Ubuntu GitHub-hosted runners). It does not need a checkout.
-When it needs history it uses a bare clone, never executing PR code.
+If `main` is the repository's default branch, omit branch inputs. The same
+setup works if the shared development/release branch has a different name and
+is the repository default.
 
 ```yaml
-# .github/workflows/pr-changelog-check.yml
-name: PR changelog check
+# .github/workflows/pr-flow.yml
+name: PR flow
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
-permissions:
-  contents: read
-  pull-requests: read
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: fortify/shared-github/actions/fortify/pr-flow@<reviewed-sha>
-        with:
-          operation: check-pr
-```
-
-```yaml
-# .github/workflows/pr-merge.yml
-name: PR merge
-on:
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -74,47 +53,122 @@ on:
       pr:
         description: PR number
         required: true
+        type: string
 permissions:
   contents: read
+  pull-requests: read
 jobs:
-  merge:
-    if: >-
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.issue.pull_request && startsWith(github.event.comment.body, '/merge')))
-    concurrency:
-      group: pr-merge-${{ inputs.pr || github.event.issue.number }}
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    steps:
-      - id: app
-        uses: fortify/shared-github/actions/3rdparty/actions/create-github-app-token/v3@<reviewed-sha>
-        with:
-          client-id: ${{ vars.PR_FLOW_APP_CLIENT_ID }}
-          private-key: ${{ secrets.PR_FLOW_APP_PRIVATE_KEY }}
-      - uses: fortify/shared-github/actions/fortify/pr-flow@<reviewed-sha>
-        with:
-          operation: merge-pr
-          pr: ${{ inputs.pr }}
-          github-token: ${{ steps.app.outputs.token }}
+  pr-flow:
+    uses: fortify/shared-github/.github/workflows/reusable-pr-flow.yml@<reviewed-sha>
+    with:
+      pr: ${{ inputs.pr }}
+    secrets:
+      PR_FLOW_APP_PRIVATE_KEY: ${{ secrets.PR_FLOW_APP_PRIVATE_KEY }}
 ```
 
-`merge-pr` checks all observed PR workflow runs plus the filenames in
-`required-workflows` (by default `pr-changelog-check.yml`). List other checks
-that must run explicitly, so a missing run fails closed. Keep GitHub rulesets
-for requirements not enforced by this action. Avoid giving the App global
-bypass unless needed by the repository's own policies.
+The caller supplies the triggers; the reusable workflow runs separate,
+event-gated **Changelog check** and **Merge PR** jobs. GitHub displays the
+changelog job in the PR's Checks tab (with the caller job name as a prefix).
+Only the merge job uses the private key, and it runs from the default branch
+on `/merge` comments or manual dispatch. The workflow never checks out or
+executes PR code. A read-only check can run on fork PRs without App secrets,
+subject to the repository's fork workflow approval settings.
 
-The merge uses a GitHub App so pushes can trigger downstream workflows. Give
-the App repository **Contents**, **Pull requests** and **Issues** read/write,
-**Actions** read (to inspect workflow runs) and the default **Metadata** read.
-Do not grant **Actions** write. Start without **Workflows** write and verify
-workflow-file merges in the target setup before deciding whether it is needed.
-Install only on selected repositories and scope secret access to those
-repositories. The client ID is not a secret. Do not expose the private key to
-PR workflows or run unreviewed code in the merge job.
+`/merge` requires the requester to have write access, a current-head approving
+review or `<!-- pr-reviewed: <full head SHA> -->` comment from a collaborator
+with write access, and passing PR workflows. By default the reusable workflow
+requires the caller filename `pr-flow.yml`. If you rename it, set
+`required-workflows` to the new filename. Add any other workflows that **must**
+run via that input (comma- or newline-separated filenames, including the
+caller). Merge also checks other observed PR workflows unless excluded by
+`ignored-workflows`; an explicitly required workflow cannot be ignored.
 
-Run the unit tests from the repository root:
+### Develop on `dev/v3.x`, release from `rel/v3.x`
+
+Use the same caller with the two branch inputs added to its `with:` block:
+
+```yaml
+    with:
+      pr: ${{ inputs.pr }}
+      dev-branches: dev/v3.x
+      release-branches: rel/v3.x
+```
+
+In this setup, `fix/retry` → `dev/v3.x` requires a changelog block;
+`fix/retry` → `work/integration` does not. The release-please PR targeting
+`rel/v3.x` belongs to the repository's release process.
+
+For multiple supported versions, use comma- or newline-separated names or
+paired patterns such as `dev/*` and `rel/*`. A `*` matches across `/`, and
+paired patterns can use one wildcard each. Use exact names to exclude archived
+branches. The action checks that patterns match real branches, that dev and
+release branches do not overlap, and that open release-please PRs target a
+configured branch. Layout warnings do not silently change your configuration.
+The branch inputs are shared by both jobs; no metadata file is needed.
+
+## GitHub App and branch rules
+
+Use a GitHub App installation token for merges so the resulting push can
+trigger downstream workflows. Configure the `PR_FLOW_APP_CLIENT_ID` variable
+and `PR_FLOW_APP_PRIVATE_KEY` secret. Install the App only on selected
+repositories and scope the secret to the same repositories. Grant **Contents**,
+**Pull requests**, and **Issues** read/write; **Actions** read; and default
+**Metadata** read. The reusable workflow requests only these permissions.
+Neither **Actions** write nor **Workflows** write is needed for this merge
+workflow: the [live pilot](https://github.com/fortify/pr-flow-test/pull/3)
+merged a PR changing a workflow file and triggered that workflow without
+Workflows write. This does not cover direct pushes of workflow changes by
+separate release automation.
+
+- Enable squash merges. Keep merge commits enabled if you want to bring
+  development commits into other branches with `/merge`. If you require linear
+  history, apply that rule only to branches that never need merge commits.
+  Rebase merge is not used.
+- On the default development branch (or configured dev/release branches), use
+  rulesets to require PRs and block deletions and force pushes. Give admins
+  an explicit bypass only if a manual recovery path is part of your policy.
+  Avoid granting this App broad bypass; it normally merges through the PR and
+  is subject to GitHub's rules. Configure any separate release App independently.
+- Keep independent required checks and reviews in GitHub when you want them
+  enforced for manual merges too. If manual merges should remain possible
+  without a `changelog` block, do not mark **Changelog check** as required in
+  GitHub; the bot still enforces it. If you do mark it required, use the check
+  name shown by the first PR run, not the workflow filename. A review marker
+  is not a GitHub approving review and does not satisfy GitHub's review rule.
+- When a bot merge is blocked despite passing workflow checks, inspect the
+  PR's merge box and the repository's Rules settings for requirements such as
+  approvals, required checks, signed commits, or allowed merge methods.
+  `check-config` checks branch layout, not rulesets or bypass permissions.
+
+## Optional operations for custom workflows
+
+The reusable workflow calls `check-pr` and `merge-pr`. Use the composite action
+directly when you need an independent check, a manual diagnostic, or a step in
+your existing release workflow. Pin both the workflow and action to reviewed
+commit SHAs. The composite action requires `python3`, `gh`, and `git` and does
+not need a checkout: history operations use a bare clone. Supply the same
+branch inputs if the repository uses separate development and release branches.
+
+| `operation` | When and how to use it |
+|---|---|
+| `check-pr` | PR check used by the reusable workflow. Previews ordinary merges, scans for overrides for release-please PRs, and reports override changes on merged PR edits if GitHub emits the event. |
+| `merge-pr` | Trusted default-branch merge job used by the reusable workflow. If calling it directly, supply an App `github-token` and set `required-workflows` to your actual PR workflow filenames (the composite default is `pr-changelog-check.yml`). |
+| `check-config` | Run on `workflow_dispatch` when onboarding or renaming branches. Pass the proposed `dev-branches` and `release-branches` to validate the layout without changing the repo. |
+| `pr-message` | Preview a specific PR's exact commit message and merge method without merging or scanning for overrides. Pass `pr` in a manual workflow. |
+| `check-commits` | Add a `push` check for development branches if admins also merge manually and you want to detect bad commit messages after the fact. Pass `range` to audit a specific commit range manually. |
+| `scan-overrides` | Before publishing a release, pass `ref` (the promotion or release candidate SHA) and, if needed, `tag-pattern`. Fails if merged PR descriptions contain release-please overrides in the history since the nearest reachable matching tag, or in all reachable history if none matches. |
+| `feature-changelog` | Before opening a feature-to-development PR, pass `head` (e.g. `feat/output`) and `base` (e.g. `dev/v3.x`) to draft its block from the feature commits, excluding incoming merge commits. Review and consolidate the proposal before pasting it into the PR. |
+
+For example, add this step to a release job in a split-branch repository:
+
+```yaml
+      - uses: fortify/shared-github/actions/fortify/pr-flow@<reviewed-sha>
+        with:
+          operation: scan-overrides
+          ref: ${{ inputs.release_sha }}
+```
+
+Run the unit tests from the shared repository root:
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s actions/fortify/pr-flow/tests

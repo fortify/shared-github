@@ -116,6 +116,18 @@ class MergePlanTest(unittest.TestCase):
         self.assertEqual(("squash", "chore: Add things (#42)\n\nfix: A"),
                          (plan.method, plan.message))
 
+    def test_only_configured_development_targets_require_a_block(self):
+        branches = ["main", "dev/v3.x", "rel/v3.x", "dev/experiment", "fix/retry"]
+        cfg = flow.Config(["dev/v3.x"], ["rel/v3.x"], "main", branches)
+        with self.assertRaisesRegex(flow.Refused, "exactly one"):
+            flow.merge_plan(pr("dev/v3.x", head="fix/retry", body="Just prose"), cfg)
+        with mock.patch.object(flow, "back_merge_source", return_value=None):
+            for base in ("main", "dev/experiment", "fix/retry"):
+                with self.subTest(base=base):
+                    plan = flow.merge_plan(pr(base, body="Just prose"), cfg)
+                    self.assertEqual(("squash", "chore: Add things (#42)\n\nJust prose"),
+                                     (plan.method, plan.message))
+
     def test_release_pr_single_branch(self):
         with self.assertRaisesRegex(flow.Refused, "repository's release process"):
             flow.merge_plan(pr("main", "release-please--branches--main", body="notes"), single())
